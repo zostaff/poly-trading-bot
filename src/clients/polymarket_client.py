@@ -24,6 +24,7 @@ materialised on first use, so importing this module never fails just because
 """
 
 import asyncio
+import inspect
 import json
 import os
 import uuid
@@ -160,6 +161,43 @@ _ERC20_BALANCE_ABI = [
 # Client
 # --------------------------------------------------------------------------
 
+
+def _build_optional_builder_config() -> Optional[Any]:
+    """Return an opt-in Polymarket BuilderConfig from env vars, or None."""
+    api_key = os.getenv("POLY_BUILDER_API_KEY", "").strip()
+    secret = os.getenv("POLY_BUILDER_SECRET", "").strip()
+    passphrase = os.getenv("POLY_BUILDER_PASSPHRASE", "").strip()
+    remote_url = os.getenv("POLY_BUILDER_REMOTE_URL", "").strip()
+    remote_token = os.getenv("POLY_BUILDER_REMOTE_TOKEN", "").strip()
+
+    if not ((api_key and secret and passphrase) or remote_url):
+        return None
+
+    try:
+        from py_builder_signing_sdk.config import (
+            BuilderApiKeyCreds,
+            BuilderConfig,
+            RemoteBuilderConfig,
+        )
+    except ImportError:
+        return None
+
+    if api_key and secret and passphrase:
+        return BuilderConfig(
+            local_builder_creds=BuilderApiKeyCreds(
+                key=api_key,
+                secret=secret,
+                passphrase=passphrase,
+            )
+        )
+    return BuilderConfig(
+        remote_builder_config=RemoteBuilderConfig(
+            url=remote_url,
+            token=remote_token or None,
+        )
+    )
+
+
 class PolymarketClient(TradingLoggerMixin):
     """Async wrapper around `py-clob-client` mirroring PolymarketClient's surface.
 
@@ -267,6 +305,13 @@ class PolymarketClient(TradingLoggerMixin):
         }
         if self.funder:
             kwargs["funder"] = self.funder
+
+        builder_config = _build_optional_builder_config()
+        if (
+            builder_config is not None
+            and "builder_config" in inspect.signature(ClobClient.__init__).parameters
+        ):
+            kwargs["builder_config"] = builder_config
 
         try:
             self._client = ClobClient(self.host, **kwargs)
